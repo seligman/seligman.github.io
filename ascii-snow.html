@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="dark">
+    <title>ASCII Snow</title>
+    <style>
+        :root {
+            color-scheme: dark;
+        }
+
+        html, body {
+            margin: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #000;
+        }
+
+        body.idle {
+            cursor: none;
+        }
+
+        canvas {
+            position: fixed;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        #controls {
+            position: fixed;
+            top: max(16px, env(safe-area-inset-top));
+            right: max(16px, env(safe-area-inset-right));
+            display: flex;
+            gap: 6px;
+            align-items: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity .35s;
+            z-index: 1;
+        }
+
+        body:not(.idle) #controls, #controls:focus-within {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        button {
+            font: 12px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+            color: #d9d9d9;
+            border: 1px solid #383838;
+            border-radius: 5px;
+            background: #0b0b0be8;
+            padding: 9px 12px;
+            cursor: pointer;
+        }
+
+        button:hover, button:focus-visible {
+            background: #222;
+            color: white;
+            outline: 1px solid #888;
+        }
+    </style>
+</head>
+<body class="idle">
+    <canvas id="snow" role="img" aria-label="Animated ASCII snow falling onto growing snowdrifts on a black background."></canvas>
+    <div id="controls" aria-label="Animation controls">
+        <button id="pause" title="Space: pause or resume" aria-label="Pause snowfall">Pause</button>
+        <button id="reset" title="R: clear the snow">Reset</button>
+        <button id="fullscreen" title="F: toggle full screen">Full screen</button>
+    </div>
+    <script>
+        (() => {
+            'use strict';
+
+            const SETTINGS = {
+                fontSize: 17,
+                cycleSeconds: 150,
+                fillFraction: 0.49,
+                fadeSeconds: 1.8,
+                blackSeconds: 0.8,
+                fallSpeed: 8.0,
+                idleControls: 2400,
+            };
+
+            const canvas = document.getElementById('snow');
+            const ctx = canvas.getContext('2d', { alpha: false });
+            const pile = document.createElement('canvas');
+            const pctx = pile.getContext('2d');
+            const controls = document.getElementById('controls');
+            const pauseButton = document.getElementById('pause');
+            const resetButton = document.getElementById('reset');
+            const fullButton = document.getElementById('fullscreen');
+            const root = document.documentElement;
+            const enterFullscreen = root.requestFullscreen || root.webkitRequestFullscreen;
+            const exitFullscreen = document.exitFullscreen || document.webkitExitFullscreen;
+            const font = `${SETTINGS.fontSize}px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace`;
+            const cellH = Math.ceil(SETTINGS.fontSize * 1.02);
+            const fallingGlyphs = "...+**o:'";
+            const packedGlyphs = '.:+*oO#%=';
+            const lightGlyphs = '..:+*o';
+            const shades = Array.from({ length: 256 }, (_, i) => `rgb(${i},${i},${i})`);
+            const rand = (a, b) => a + Math.random() * (b - a);
+            const choose = items => items[Math.floor(Math.random() * items.length)];
+
+            let width, height, dpr, cellW, cols, rows, offsetX, offsetY;
+            let heights = [], flakes = [], settled = 0, spawnDebt = 0;
+            let wind = 0, time = 0, phase = 'falling', phaseTime = 0, paused = false;
+            let cycleSeed = Math.random() * Math.PI * 2;
+            let last = performance.now(), controlsTimer;
+
+            function drawGlyph(context, glyph, x, y, brightness) {
+                context.fillStyle = shades[Math.round(brightness)];
+                context.fillText(glyph, offsetX + (x + .5) * cellW, offsetY + (y + .5) * cellH);
+            }
+
+            function paintSnowCell(x, depth) {
+                const surface = depth === heights[x];
+                drawGlyph(pctx, choose(surface ? lightGlyphs : packedGlyphs), x, rows - depth,
+                    surface ? rand(185, 255) : rand(110, 218));
+            }
+
+            function resize() {
+                const oldCols = cols, oldRows = rows, oldHeights = heights;
+                width = Math.max(1, window.innerWidth);
+                height = Math.max(1, window.innerHeight);
+                dpr = Math.min(window.devicePixelRatio || 1, 2);
+                canvas.width = pile.width = Math.round(width * dpr);
+                canvas.height = pile.height = Math.round(height * dpr);
+                for (const context of [ctx, pctx]) {
+                    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+                    context.font = font;
+                    context.textAlign = 'center';
+                    context.textBaseline = 'middle';
+                }
+                cellW = Math.max(7, Math.ceil(ctx.measureText('M').width));
+                cols = Math.max(1, Math.floor(width / cellW));
+                rows = Math.max(1, Math.floor(height / cellH));
+                offsetX = (width - cols * cellW) / 2;
+                offsetY = height - rows * cellH;
+                heights = Array.from({ length: cols }, (_, x) => oldCols
+                    ? Math.round(oldHeights[Math.floor((x + .5) * oldCols / cols)] * rows / oldRows)
+                    : 0);
+                if (oldCols) {
+                    for (const f of flakes) {
+                        f.x *= cols / oldCols;
+                        f.y *= rows / oldRows;
+                    }
+                }
+                settled = heights.reduce((sum, h) => sum + h, 0);
+                for (let x = 0; x < cols; x++) {
+                    for (let depth = 1; depth <= heights[x]; depth++) paintSnowCell(x, depth);
+                }
+                render();
+            }
+
+            function fresh() {
+                heights.fill(0);
+                flakes = [];
+                settled = spawnDebt = time = wind = phaseTime = 0;
+                cycleSeed = Math.random() * Math.PI * 2;
+                phase = 'falling';
+                pctx.clearRect(0, 0, width, height);
+            }
+
+            function spawn() {
+                let x = rand(0, cols);
+                for (let i = 0; i < 8; i++) {
+                    const band = .68
+                        + .2 * Math.sin(x / cols * Math.PI * 5 + cycleSeed + time * .011)
+                        + .12 * Math.sin(x / cols * Math.PI * 11 - time * .016);
+                    if (Math.random() < band) break;
+                    x = rand(0, cols);
+                }
+                const speed = SETTINGS.fallSpeed * rand(.56, 1.5);
+                flakes.push({
+                    x,
+                    y: rand(-2.5, -.3),
+                    speed,
+                    drift: rand(-1.2, 1.2),
+                    sway: rand(.25, 1.1),
+                    angle: rand(0, Math.PI * 2),
+                    frequency: rand(.8, 2.2),
+                    glyph: choose(fallingGlyphs),
+                    brightness: rand(120, 255),
+                });
+            }
+
+            function deposit(col) {
+                for (let step = 0; step < 4; step++) {
+                    const side = Math.random() < .5 ? -1 : 1;
+                    let best = col;
+                    for (const n of [col + side, col - side]) {
+                        if (n >= 0 && n < cols && heights[col] - heights[n] >= 2 && heights[n] < heights[best]) best = n;
+                    }
+                    if (best === col) break;
+                    col = best;
+                }
+                if (heights[col] >= rows) return;
+                const old = heights[col]++;
+                if (old > 0) {
+                    pctx.clearRect(offsetX + col * cellW, offsetY + (rows - old) * cellH, cellW, cellH);
+                    paintSnowCell(col, old);
+                }
+                paintSnowCell(col, old + 1);
+                settled++;
+            }
+
+            function update(dt) {
+                if (phase !== 'falling') {
+                    phaseTime += dt;
+                    if (phase === 'fade' && phaseTime >= SETTINGS.fadeSeconds) {
+                        phase = 'black';
+                        phaseTime = 0;
+                    } else if (phase === 'black' && phaseTime >= SETTINGS.blackSeconds) {
+                        fresh();
+                    }
+                    return;
+                }
+                time += dt;
+                wind += (Math.sin(time * .19 + cycleSeed) * 1.4 + Math.sin(time * .07) * .7 - wind) * Math.min(1, dt * .8);
+                spawnDebt += Math.max(1, cols * rows * SETTINGS.fillFraction / SETTINGS.cycleSeconds) * dt;
+                while (spawnDebt >= 1) {
+                    spawn();
+                    spawnDebt--;
+                }
+                flakes = flakes.filter(f => {
+                    const steps = Math.max(1, Math.ceil(f.speed * dt / .45));
+                    const h = dt / steps;
+                    for (let i = 0; i < steps; i++) {
+                        f.angle += f.frequency * h;
+                        f.x += (wind + f.drift + Math.sin(f.angle) * f.sway) * h;
+                        f.x = (f.x % cols + cols) % cols;
+                        f.y += f.speed * h;
+                        const x = Math.floor(f.x);
+                        if (f.y >= rows - heights[x]) {
+                            deposit(x);
+                            return false;
+                        }
+                    }
+                    return true;
+                });
+                const maxHeight = Math.ceil(rows * .91);
+                if (settled >= cols * rows * SETTINGS.fillFraction || heights.some(h => h >= maxHeight)) {
+                    phase = 'fade';
+                    phaseTime = 0;
+                }
+            }
+
+            function render() {
+                ctx.globalAlpha = 1;
+                ctx.fillStyle = '#000';
+                ctx.fillRect(0, 0, width, height);
+                if (phase === 'black') return;
+                if (phase === 'fade') ctx.globalAlpha = 1 - phaseTime / SETTINGS.fadeSeconds;
+                ctx.drawImage(pile, 0, 0, width, height);
+                for (const f of flakes) {
+                    const y = Math.floor(f.y);
+                    if (y >= 0 && y < rows) drawGlyph(ctx, f.glyph, Math.floor(f.x), y, f.brightness);
+                }
+            }
+
+            function frame(now) {
+                const dt = Math.min(.075, Math.max(0, (now - last) / 1000));
+                last = now;
+                if (!paused) {
+                    update(dt);
+                    render();
+                }
+                requestAnimationFrame(frame);
+            }
+
+            function togglePause() {
+                paused = !paused;
+                const label = paused ? 'Resume' : 'Pause';
+                pauseButton.textContent = label;
+                pauseButton.setAttribute('aria-label', `${label} snowfall`);
+            }
+
+            function clearSnow() {
+                fresh();
+                render();
+            }
+
+            function showControls() {
+                document.body.classList.remove('idle');
+                clearTimeout(controlsTimer);
+                controlsTimer = setTimeout(() => {
+                    if (!controls.contains(document.activeElement)) document.body.classList.add('idle');
+                }, SETTINGS.idleControls);
+            }
+
+            function isFull() {
+                return !!(document.fullscreenElement || document.webkitFullscreenElement);
+            }
+
+            async function toggleFullscreen() {
+                const [method, target] = isFull() ? [exitFullscreen, document] : [enterFullscreen, root];
+                try {
+                    if (method) await method.call(target);
+                } catch (err) {
+                    console.warn('Fullscreen unavailable:', err);
+                }
+            }
+
+            function onFullscreenChange() {
+                fullButton.textContent = isFull() ? 'Exit full screen' : 'Full screen';
+                fullButton.blur();
+                showControls();
+            }
+
+            fullButton.hidden = !enterFullscreen;
+            fullButton.addEventListener('click', toggleFullscreen);
+            for (const [button, action] of [[pauseButton, togglePause], [resetButton, clearSnow]]) {
+                button.addEventListener('click', () => {
+                    action();
+                    button.blur();
+                    showControls();
+                });
+            }
+            canvas.addEventListener('dblclick', toggleFullscreen);
+            window.addEventListener('pointermove', showControls, { passive: true });
+            window.addEventListener('pointerdown', showControls, { passive: true });
+            window.addEventListener('keydown', e => {
+                if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
+                const key = e.key.toLowerCase();
+                if (key === 'f') {
+                    e.preventDefault();
+                    toggleFullscreen();
+                } else if (key === 'r') {
+                    e.preventDefault();
+                    clearSnow();
+                } else if (e.code === 'Space' && !controls.contains(document.activeElement)) {
+                    e.preventDefault();
+                    togglePause();
+                } else if (e.key === 'Tab') {
+                    showControls();
+                }
+            });
+            document.addEventListener('fullscreenchange', onFullscreenChange);
+            document.addEventListener('webkitfullscreenchange', onFullscreenChange);
+            document.addEventListener('visibilitychange', () => { last = performance.now(); });
+            window.addEventListener('resize', resize);
+            resize();
+            requestAnimationFrame(frame);
+        })();
+    </script>
+</body>
+</html>
