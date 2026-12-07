@@ -65,7 +65,7 @@
     </style>
 </head>
 <body class="idle">
-    <canvas id="snow" role="img" aria-label="Animated ASCII snow falling onto growing snowdrifts on a black background."></canvas>
+    <canvas id="snow" role="img" aria-label="Animated ASCII snow piling into drifts that the wind blows away every few minutes, on a black background."></canvas>
     <div id="controls" aria-label="Animation controls">
         <button id="pause" title="Space: pause or resume" aria-label="Pause snowfall">Pause</button>
         <button id="reset" title="R: clear the snow">Reset</button>
@@ -79,14 +79,15 @@
                 fontSize: 17,
                 cycleSeconds: 150,
                 fillFraction: 0.49,
-                fadeSeconds: 1.8,
-                blackSeconds: 0.8,
                 fallSpeed: 8.0,
+                rampSeconds: 4,
+                blowSeconds: 14,
+                blowWind: 28,
                 idleControls: 2400,
             };
 
             const canvas = document.getElementById('snow');
-            const ctx = canvas.getContext('2d', { alpha: false });
+            const ctx = canvas.getContext('2d');
             const pile = document.createElement('canvas');
             const pctx = pile.getContext('2d');
             const controls = document.getElementById('controls');
@@ -99,15 +100,20 @@
             const font = `${SETTINGS.fontSize}px ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace`;
             const cellH = Math.ceil(SETTINGS.fontSize * 1.02);
             const fallingGlyphs = "...+**o:'";
+            const blownGlyphs = "..,-~'";
             const packedGlyphs = '.:+*oO#%=';
             const lightGlyphs = '..:+*o';
             const shades = Array.from({ length: 256 }, (_, i) => `rgb(${i},${i},${i})`);
             const rand = (a, b) => a + Math.random() * (b - a);
             const choose = items => items[Math.floor(Math.random() * items.length)];
+            const ease = t => {
+                const s = Math.min(1, Math.max(0, t));
+                return s * s * (3 - 2 * s);
+            };
 
             let width, height, dpr, cellW, cols, rows, offsetX, offsetY;
-            let heights = [], flakes = [], settled = 0, spawnDebt = 0;
-            let wind = 0, time = 0, phase = 'falling', phaseTime = 0, paused = false;
+            let heights = [], flakes = [], settled = 0, spawnDebt = 0, erodeDebt = 0;
+            let wind = 0, blowDirection = 1, time = 0, phase = 'falling', phaseTime = 0, paused = false;
             let cycleSeed = Math.random() * Math.PI * 2;
             let last = performance.now(), controlsTimer;
 
@@ -116,8 +122,13 @@
                 context.fillText(glyph, offsetX + (x + .5) * cellW, offsetY + (y + .5) * cellH);
             }
 
+            function clearCell(x, y) {
+                pctx.clearRect(offsetX + x * cellW, offsetY + y * cellH, cellW, cellH);
+            }
+
             function paintSnowCell(x, depth) {
                 const surface = depth === heights[x];
+                clearCell(x, rows - depth);
                 drawGlyph(pctx, choose(surface ? lightGlyphs : packedGlyphs), x, rows - depth,
                     surface ? rand(185, 255) : rand(110, 218));
             }
@@ -138,7 +149,7 @@
                 cellW = Math.max(7, Math.ceil(ctx.measureText('M').width));
                 cols = Math.max(1, Math.floor(width / cellW));
                 rows = Math.max(1, Math.floor(height / cellH));
-                offsetX = (width - cols * cellW) / 2;
+                offsetX = Math.floor((width - cols * cellW) / 2);
                 offsetY = height - rows * cellH;
                 heights = Array.from({ length: cols }, (_, x) => oldCols
                     ? Math.round(oldHeights[Math.floor((x + .5) * oldCols / cols)] * rows / oldRows)
@@ -159,10 +170,23 @@
             function fresh() {
                 heights.fill(0);
                 flakes = [];
-                settled = spawnDebt = time = wind = phaseTime = 0;
+                settled = spawnDebt = erodeDebt = time = wind = phaseTime = 0;
                 cycleSeed = Math.random() * Math.PI * 2;
                 phase = 'falling';
                 pctx.clearRect(0, 0, width, height);
+            }
+
+            function addFlake(flake) {
+                flakes.push({
+                    drift: rand(-1.2, 1.2),
+                    sway: rand(.25, 1.1),
+                    angle: rand(0, Math.PI * 2),
+                    frequency: rand(.8, 2.2),
+                    windCatch: rand(.7, 1.2),
+                    lift: 0,
+                    fade: 0,
+                    ...flake,
+                });
             }
 
             function spawn() {
@@ -174,15 +198,10 @@
                     if (Math.random() < band) break;
                     x = rand(0, cols);
                 }
-                const speed = SETTINGS.fallSpeed * rand(.56, 1.5);
-                flakes.push({
+                addFlake({
                     x,
                     y: rand(-2.5, -.3),
-                    speed,
-                    drift: rand(-1.2, 1.2),
-                    sway: rand(.25, 1.1),
-                    angle: rand(0, Math.PI * 2),
-                    frequency: rand(.8, 2.2),
+                    speed: SETTINGS.fallSpeed * rand(.56, 1.5),
                     glyph: choose(fallingGlyphs),
                     brightness: rand(120, 255),
                 });
@@ -200,61 +219,122 @@
                 }
                 if (heights[col] >= rows) return;
                 const old = heights[col]++;
-                if (old > 0) {
-                    pctx.clearRect(offsetX + col * cellW, offsetY + (rows - old) * cellH, cellW, cellH);
-                    paintSnowCell(col, old);
-                }
+                if (old > 0) paintSnowCell(col, old);
                 paintSnowCell(col, old + 1);
                 settled++;
             }
 
-            function update(dt) {
-                if (phase !== 'falling') {
-                    phaseTime += dt;
-                    if (phase === 'fade' && phaseTime >= SETTINGS.fadeSeconds) {
-                        phase = 'black';
-                        phaseTime = 0;
-                    } else if (phase === 'black' && phaseTime >= SETTINGS.blackSeconds) {
-                        fresh();
+            function findSnow() {
+                let col = Math.floor(rand(0, cols));
+                for (let i = 0; i < cols && heights[col] === 0; i++) col = (col + blowDirection + cols) % cols;
+                return col;
+            }
+
+            function erode() {
+                let col = findSnow();
+                for (let step = 0; step < 4; step++) {
+                    const side = Math.random() < .5 ? -1 : 1;
+                    let best = col;
+                    for (const n of [col + side, col - side]) {
+                        if (n >= 0 && n < cols && heights[n] > heights[best]) best = n;
                     }
-                    return;
+                    if (best === col) break;
+                    col = best;
                 }
-                time += dt;
-                wind += (Math.sin(time * .19 + cycleSeed) * 1.4 + Math.sin(time * .07) * .7 - wind) * Math.min(1, dt * .8);
-                spawnDebt += Math.max(1, cols * rows * SETTINGS.fillFraction / SETTINGS.cycleSeconds) * dt;
-                while (spawnDebt >= 1) {
-                    spawn();
-                    spawnDebt--;
-                }
+                const depth = heights[col]--;
+                settled--;
+                clearCell(col, rows - depth);
+                if (depth > 1) paintSnowCell(col, depth - 1);
+                const speed = rand(1.5, 4);
+                addFlake({
+                    x: col + rand(.1, .9),
+                    y: rows - depth + .5,
+                    speed,
+                    lift: speed + rand(1, 12),
+                    glyph: choose(blownGlyphs),
+                    brightness: rand(160, 255),
+                    fade: rand(50, 140),
+                });
+            }
+
+            function moveFlakes(dt, blowing) {
+                const swirl = Math.abs(wind) * .08;
                 flakes = flakes.filter(f => {
-                    const steps = Math.max(1, Math.ceil(f.speed * dt / .45));
+                    f.brightness -= f.fade * dt;
+                    if (f.brightness < 20) return false;
+                    const steps = Math.max(1, Math.ceil((Math.abs(wind) + f.speed + f.lift) * dt / .45));
                     const h = dt / steps;
                     for (let i = 0; i < steps; i++) {
                         f.angle += f.frequency * h;
-                        f.x += (wind + f.drift + Math.sin(f.angle) * f.sway) * h;
-                        f.x = (f.x % cols + cols) % cols;
-                        f.y += f.speed * h;
+                        f.lift -= f.lift * Math.min(1, h * 1.5);
+                        f.x += (wind * f.windCatch + f.drift + Math.sin(f.angle) * f.sway) * h;
+                        f.y += (f.speed - f.lift + Math.cos(f.angle) * f.sway * swirl) * h;
+                        if (f.x < 0 || f.x >= cols) {
+                            if (blowing) return false;
+                            f.x = (f.x % cols + cols) % cols;
+                        }
                         const x = Math.floor(f.x);
-                        if (f.y >= rows - heights[x]) {
-                            deposit(x);
-                            return false;
+                        const surface = rows - heights[x];
+                        if (f.y >= surface) {
+                            if (!blowing) {
+                                deposit(x);
+                                return false;
+                            }
+                            f.y = surface - .01;
+                            f.lift = f.speed + rand(1, 4);
+                            if (!f.fade) f.fade = rand(50, 140);
                         }
                     }
                     return true;
                 });
+            }
+
+            function update(dt) {
+                time += dt;
+                phaseTime += dt;
+                const blowing = phase === 'blowing';
+                const ramp = ease(phaseTime / SETTINGS.rampSeconds);
+
+                let targetWind = Math.sin(time * .19 + cycleSeed) * 1.4 + Math.sin(time * .07) * .7;
+                if (blowing) {
+                    const gust = 1 + .3 * Math.sin(time * 1.3) * Math.sin(time * .41 + cycleSeed);
+                    targetWind += (blowDirection * SETTINGS.blowWind * gust - targetWind) * ramp;
+                }
+                wind += (targetWind - wind) * Math.min(1, dt * .8);
+
+                const snowfall = blowing ? 1 - ramp : ramp;
+                spawnDebt += Math.max(1, cols * rows * SETTINGS.fillFraction / SETTINGS.cycleSeconds) * snowfall * dt;
+                while (spawnDebt >= 1) {
+                    spawn();
+                    spawnDebt--;
+                }
+
+                if (blowing) {
+                    // Each frame blows away the share of the remaining snow that keeps it on an eased path to zero
+                    const before = ease((phaseTime - dt) / SETTINGS.blowSeconds);
+                    const after = ease(phaseTime / SETTINGS.blowSeconds);
+                    erodeDebt += before < 1 ? settled * (after - before) / (1 - before) : settled;
+                    while (erodeDebt >= 1 && settled > 0) {
+                        erode();
+                        erodeDebt--;
+                    }
+                }
+
+                moveFlakes(dt, blowing);
+
                 const maxHeight = Math.ceil(rows * .91);
-                if (settled >= cols * rows * SETTINGS.fillFraction || heights.some(h => h >= maxHeight)) {
-                    phase = 'fade';
-                    phaseTime = 0;
+                if (blowing) {
+                    if (phaseTime >= SETTINGS.blowSeconds && settled === 0 && flakes.length === 0) fresh();
+                } else if (settled >= cols * rows * SETTINGS.fillFraction || heights.some(h => h >= maxHeight)) {
+                    phase = 'blowing';
+                    phaseTime = erodeDebt = 0;
+                    blowDirection = wind < 0 ? -1 : 1;
                 }
             }
 
             function render() {
-                ctx.globalAlpha = 1;
                 ctx.fillStyle = '#000';
                 ctx.fillRect(0, 0, width, height);
-                if (phase === 'black') return;
-                if (phase === 'fade') ctx.globalAlpha = 1 - phaseTime / SETTINGS.fadeSeconds;
                 ctx.drawImage(pile, 0, 0, width, height);
                 for (const f of flakes) {
                     const y = Math.floor(f.y);
