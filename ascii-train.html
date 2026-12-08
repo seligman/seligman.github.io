@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>ASCII Rail Yard</title>
+    <meta name="claude:search" content="An animated ASCII-art railway on a dark terminal-style screen. A maze of train tracks is laid out with I for horizontal rails, H for vertical rails and slashes for the bends, then little ASCII trains puff smoke as they wind across the screen, each one taking a different route through the switches. Like a terminal screensaver or a model railroad drawn in text.">
+    <style>
+        :root {
+            color-scheme: dark;
+            --bg: #0c0f1c;
+            --ink: #c9cdd8;
+            --dim: #7d84a0;
+            --line: #1c2236;
+        }
+
+        * {
+            box-sizing: border-box;
+            min-width: 0;
+        }
+
+        html,
+        body {
+            margin: 0;
+            height: 100%;
+            background: var(--bg);
+            color: var(--ink);
+            overflow: hidden;
+        }
+
+        body {
+            display: flex;
+            flex-direction: column;
+            font: 14px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+        }
+
+        #stage {
+            flex: 1;
+            position: relative;
+        }
+
+        #yard {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        .bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px 14px;
+            padding: 8px max(2vw, 12px);
+            border-top: 1px solid var(--line);
+            background: #0a0d18;
+        }
+
+        #status {
+            flex: 1 1 260px;
+            color: var(--dim);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        #status b {
+            color: var(--ink);
+            font-weight: 600;
+        }
+
+        .buttons {
+            display: flex;
+            gap: 6px;
+        }
+
+        .bar button {
+            font: inherit;
+            color: var(--ink);
+            background: #141a2c;
+            border: 1px solid #262e48;
+            border-radius: 6px;
+            height: 36px;
+            min-width: 40px;
+            padding: 0 12px;
+            cursor: pointer;
+        }
+
+        .bar button:hover {
+            background: #1b2238;
+        }
+
+        .bar button:focus-visible {
+            outline: 2px solid #ffe066;
+            outline-offset: 2px;
+        }
+
+        #clock {
+            color: var(--ink);
+            font-size: 18px;
+            letter-spacing: 0.04em;
+        }
+
+        @media (max-width: 600px) {
+            .bar {
+                font-size: 12px;
+            }
+
+            #clock {
+                font-size: 15px;
+            }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *,
+            *::before,
+            *::after {
+                animation: none !important;
+                transition: none !important;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="stage">
+        <canvas id="yard" role="img" aria-label="Animated ASCII railway with trains moving along the tracks"></canvas>
+    </div>
+    <div class="bar">
+        <div id="status">Laying track...</div>
+        <div class="buttons">
+            <button id="slower" title="Slower (-)">-</button>
+            <button id="pause" title="Pause (space)">Pause</button>
+            <button id="faster" title="Faster (+)">+</button>
+            <button id="new-map" title="New map (R)">New map</button>
+        </div>
+        <div id="clock">00:00:00</div>
+    </div>
+    <script>
+    {
+        const BACKGROUND = '#0c0f1c';
+        const TRACK_COLOR = '#b9bfcf';
+        const JUNCTION_COLOR = '#e5b45a';
+        const SPARK_COLOR = '#fff6d0';
+        const SMOKE_COLOR = '#d7dbe8';
+        const HEAD_COLOR = '#ffe066';
+        const ENGINE_COLOR = '#ff5a4f';
+        const COUPLER_COLOR = '#8a90a6';
+        const TRAIN_COLORS = ['#5ec8ff', '#ff8ad8', '#9be564', '#ffb347', '#c39bff', '#4fe0c0', '#ff7b6b'];
+        const FONT = 'ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace';
+
+        const N = 1;
+        const E = 2;
+        const S = 4;
+        const W = 8;
+        const STEP_X = { [N]: 0, [E]: 1, [S]: 0, [W]: -1 };
+        const STEP_Y = { [N]: -1, [E]: 0, [S]: 1, [W]: 0 };
+        const OPPOSITE = { [N]: S, [E]: W, [S]: N, [W]: E };
+        const HEAD_CHAR = { [N]: '^', [E]: '>', [S]: 'v', [W]: '<' };
+
+        const GRID_X = 4;
+        const GRID_Y = 2;
+        const BASE_SPEED = 14;
+        const ENGINE_LENGTH = 3;
+        const CAR_LENGTH = 3;
+        const SMOKE_CHARS = ['o', 'O', 'O', 'o', '.', '.'];
+
+        const HOUSES = [
+            { lines: [' /\\ ', '|[]|'], colors: ['#e0533f', '#aeb3c2'] },
+            { lines: [' ____ ', '/____\\', '|[] n|'], colors: ['#e0533f', '#e0533f', '#aeb3c2'] },
+            { lines: ['  |  ', ' /_\\ ', ' |T| '], colors: ['#d6a24a', '#e0533f', '#aeb3c2'] }
+        ];
+        const TREE_CHARS = ['^', '^', '^', '^', '*', '"'];
+        const TREE_COLORS = ['#3fa34d', '#5cc46a', '#2e7d46', '#7ccf6a'];
+        const WATER_COLORS = ['#4f5fd8', '#6f7cf0'];
+        const DUST_CHARS = ['.', ',', '`', "'"];
+        const DUST_COLOR = '#2e3656';
+
+        const stage = document.getElementById('stage');
+        const canvas = document.getElementById('yard');
+        const ctx = canvas.getContext('2d');
+        const backdrop = document.createElement('canvas');
+        const backdropCtx = backdrop.getContext('2d');
+        const statusLine = document.getElementById('status');
+        const clock = document.getElementById('clock');
+        const pauseButton = document.getElementById('pause');
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+        let width = 0;
+        let height = 0;
+        let cellWidth = 0;
+        let cellHeight = 0;
+        let cols = 0;
+        let rows = 0;
+        let offsetX = 0;
+        let offsetY = 0;
+
+        let connections = null;
+        let moves = null;
+        let scenery = null;
+        let waterCells = [];
+        let revealOrder = [];
+        let revealIndex = 0;
+        let layDuration = 0;
+
+        let time = 0;
+        let phase = 'laying';
+        let train = null;
+        let waitTime = 0;
+        let trainCount = 0;
+        let lastRouteKey = '';
+        let lastStartRow = -1;
+        let speed = 1;
+        let paused = false;
+        let smoke = [];
+        let puffTimer = 0;
+        let statusHtml = '';
+
+        function randomInt(n) {
+            return Math.floor(Math.random() * n);
+        }
+
+        function pick(list) {
+            return list[randomInt(list.length)];
+        }
+
+        function shuffle(list) {
+            for (let i = list.length - 1; i > 0; i--) {
+                const j = randomInt(i + 1);
+                [list[i], list[j]] = [list[j], list[i]];
+            }
+            return list;
+        }
+
+        function countBits(mask) {
+            return (mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1) + ((mask >> 3) & 1);
+        }
+
+        function cellIndex(x, y) {
+            return y * cols + x;
+        }
+
+        function isInside(x, y) {
+            return x >= 0 && y >= 0 && x < cols && y < rows;
+        }
+
+        function isStraight(mask) {
+            return mask === (E | W) || mask === (N | S);
+        }
+
+        function trackChar(mask) {
+            if (countBits(mask) >= 3) {
+                return '+';
+            }
+            if (mask === (E | W)) {
+                return 'I';
+            }
+            if (mask === (N | S)) {
+                return 'H';
+            }
+            if (mask === (W | S) || mask === (N | E)) {
+                return '\\';
+            }
+            return '/';
+        }
+
+        function drawCell(context, x, y, char, color, alpha = 1) {
+            const left = Math.round(offsetX + x * cellWidth);
+            const right = Math.round(offsetX + (x + 1) * cellWidth);
+            const top = offsetY + y * cellHeight;
+            context.fillStyle = BACKGROUND;
+            context.fillRect(left, top, right - left, cellHeight);
+            if (char === ' ') {
+                return;
+            }
+            context.globalAlpha = alpha;
+            context.fillStyle = color;
+            context.fillText(char, offsetX + (x + 0.5) * cellWidth, top + cellHeight / 2 + 1);
+            context.globalAlpha = 1;
+        }
+
+        function drawTrack(context, index, color, alpha = 1) {
+            const mask = connections[index];
+            const defaultColor = countBits(mask) >= 3 ? JUNCTION_COLOR : TRACK_COLOR;
+            drawCell(context, index % cols, Math.floor(index / cols), trackChar(mask), color || defaultColor, alpha);
+        }
+
+        function generateRoute(startRow) {
+            for (let attempt = 0; attempt < 30; attempt++) {
+                const route = tryRoute(startRow);
+                if (route) {
+                    return route;
+                }
+            }
+            return null;
+        }
+
+        function takeWeighted(options) {
+            const total = options.reduce((sum, option) => sum + option.weight, 0);
+            let roll = Math.random() * total;
+            for (let i = 0; i < options.length; i++) {
+                roll -= options[i].weight;
+                if (roll <= 0 || i === options.length - 1) {
+                    return options.splice(i, 1)[0];
+                }
+            }
+            return null;
+        }
+
+        function tryRoute(startRow) {
+            const exitX = cols - 1;
+            const lastGridX = Math.floor((cols - 2) / GRID_X) * GRID_X;
+            const topRow = 1;
+            const bottomRow = 1 + Math.floor((rows - 3) / GRID_Y) * GRID_Y;
+            const path = [{ x: 0, y: startRow, in: W, out: 0 }];
+            const visited = new Set([cellIndex(0, startRow)]);
+            let x = 0;
+            let y = startRow;
+            let heading = E;
+            let lastVertical = Math.random() < 0.5 ? N : S;
+            let isFirstLeg = true;
+
+            function eastTarget() {
+                const target = x + (1 + randomInt(isFirstLeg ? 3 : 4)) * GRID_X;
+                return target > lastGridX ? exitX : target;
+            }
+
+            function verticalTarget(direction) {
+                const target = y + STEP_Y[direction] * (1 + randomInt(3)) * GRID_Y;
+                return Math.max(topRow, Math.min(bottomRow, target));
+            }
+
+            function legOptions() {
+                const options = [];
+                const isLong = path.length > cols * 2.2;
+
+                function addEast(weight) {
+                    options.push({ direction: E, length: eastTarget() - x, weight });
+                }
+
+                function addVertical(direction, weight) {
+                    const target = verticalTarget(direction);
+                    if (target !== y) {
+                        options.push({ direction, length: Math.abs(target - y), weight });
+                    }
+                }
+
+                if (heading === E) {
+                    if (isFirstLeg) {
+                        addEast(1);
+                        return options;
+                    }
+                    addEast(isLong ? 8 : 5);
+                    addVertical(N, isLong ? 1 : 2.4);
+                    addVertical(S, isLong ? 1 : 2.4);
+                } else if (heading === W) {
+                    addVertical(lastVertical, 1);
+                } else {
+                    addVertical(heading, 2);
+                    addEast(isLong ? 10 : 4);
+                    if (!isLong && x >= GRID_X * 2) {
+                        const target = Math.max(GRID_X, x - (1 + randomInt(2)) * GRID_X);
+                        options.push({ direction: W, length: x - target, weight: 1.3 });
+                    }
+                }
+                return options;
+            }
+
+            function canMove(direction, length) {
+                for (let i = 1; i <= length; i++) {
+                    const index = cellIndex(x + STEP_X[direction] * i, y + STEP_Y[direction] * i);
+                    if (visited.has(index)) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            function move(direction, length) {
+                for (let i = 0; i < length; i++) {
+                    path[path.length - 1].out = direction;
+                    x += STEP_X[direction];
+                    y += STEP_Y[direction];
+                    path.push({ x, y, in: OPPOSITE[direction], out: 0 });
+                    visited.add(cellIndex(x, y));
+                }
+                heading = direction;
+                if (direction === N || direction === S) {
+                    lastVertical = direction;
+                }
+            }
+
+            for (let leg = 0; leg < 500; leg++) {
+                const options = legOptions();
+                let moved = false;
+                while (options.length > 0 && !moved) {
+                    const option = takeWeighted(options);
+                    if (canMove(option.direction, option.length)) {
+                        move(option.direction, option.length);
+                        moved = true;
+                    }
+                }
+                if (!moved) {
+                    return null;
+                }
+                isFirstLeg = false;
+                if (x === exitX) {
+                    path[path.length - 1].out = E;
+                    return path;
+                }
+            }
+            return null;
+        }
+
+        function addMove(index, entry, exit) {
+            if (!moves[index]) {
+                moves[index] = new Map();
+            }
+            if (!moves[index].has(entry)) {
+                moves[index].set(entry, new Set());
+            }
+            moves[index].get(entry).add(exit);
+        }
+
+        function exitsFrom(index, entry) {
+            const byEntry = moves[index];
+            if (!byEntry || !byEntry.has(entry)) {
+                return [];
+            }
+            return [...byEntry.get(entry)];
+        }
+
+        function layOutRoutes() {
+            const revealTimes = new Float32Array(cols * rows).fill(Infinity);
+            const gridRows = [];
+            for (let y = 1; y <= rows - 2; y += GRID_Y) {
+                gridRows.push(y);
+            }
+            const startRows = shuffle(gridRows);
+            const routeCount = Math.max(4, Math.min(24, Math.round(rows / 4.6)));
+            let laid = 0;
+
+            for (let r = 0; r < routeCount; r++) {
+                const route = generateRoute(startRows[r % startRows.length]);
+                if (!route) {
+                    continue;
+                }
+                route.forEach((step, i) => {
+                    const index = cellIndex(step.x, step.y);
+                    connections[index] |= step.in | step.out;
+                    addMove(index, step.in, step.out);
+                    revealTimes[index] = Math.min(revealTimes[index], laid * 0.2 + i / 85);
+                });
+                laid++;
+            }
+            return revealTimes;
+        }
+
+        function isOpenGround(x, y) {
+            if (!isInside(x, y) || scenery[cellIndex(x, y)]) {
+                return false;
+            }
+            for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                    const nx = x + dx;
+                    const ny = y + dy;
+                    if (isInside(nx, ny) && connections[cellIndex(nx, ny)]) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        function placeHouses(attempts) {
+            for (let t = 0; t < attempts; t++) {
+                const house = pick(HOUSES);
+                const houseWidth = house.lines[0].length;
+                const houseHeight = house.lines.length;
+                const left = randomInt(cols - houseWidth);
+                const top = randomInt(rows - houseHeight);
+                let fits = true;
+                for (let y = 0; y < houseHeight && fits; y++) {
+                    for (let x = 0; x < houseWidth && fits; x++) {
+                        fits = isOpenGround(left + x, top + y);
+                    }
+                }
+                if (!fits) {
+                    continue;
+                }
+                for (let y = 0; y < houseHeight; y++) {
+                    for (let x = 0; x < houseWidth; x++) {
+                        scenery[cellIndex(left + x, top + y)] = { char: house.lines[y][x], color: house.colors[y] };
+                    }
+                }
+            }
+        }
+
+        function placeBlobs(count, radiusX, radiusY, paint) {
+            for (let t = 0; t < count; t++) {
+                const centerX = randomInt(cols);
+                const centerY = randomInt(rows);
+                const rx = radiusX[0] + randomInt(radiusX[1]);
+                const ry = radiusY[0] + randomInt(radiusY[1]);
+                for (let y = centerY - ry; y <= centerY + ry; y++) {
+                    for (let x = centerX - rx; x <= centerX + rx; x++) {
+                        const distance = ((x - centerX) / rx) ** 2 + ((y - centerY) / ry) ** 2;
+                        if (distance <= 1 && isOpenGround(x, y)) {
+                            paint(x, y, distance);
+                        }
+                    }
+                }
+            }
+        }
+
+        function paintWater(x, y) {
+            const index = cellIndex(x, y);
+            const isWave = Math.random() < 0.72;
+            scenery[index] = { char: isWave ? '~' : ' ', color: pick(WATER_COLORS) };
+            if (isWave) {
+                waterCells.push(index);
+            }
+        }
+
+        function paintTree(x, y, distance) {
+            if (Math.random() < 0.75 - distance * 0.35) {
+                scenery[cellIndex(x, y)] = { char: pick(TREE_CHARS), color: pick(TREE_COLORS) };
+            }
+        }
+
+        function sprinkleDust() {
+            for (let y = 0; y < rows; y++) {
+                for (let x = 0; x < cols; x++) {
+                    if (Math.random() < 0.025 && isOpenGround(x, y)) {
+                        scenery[cellIndex(x, y)] = { char: pick(DUST_CHARS), color: DUST_COLOR };
+                    }
+                }
+            }
+        }
+
+        function placeScenery() {
+            const area = cols * rows;
+            placeHouses(area / 220);
+            placeBlobs(Math.max(1, area / 1600), [4, 8], [1, 3], paintWater);
+            placeBlobs(area / 380, [2, 7], [1, 3], paintTree);
+            sprinkleDust();
+        }
+
+        function resizeCanvases() {
+            const pixelRatio = Math.min(2, window.devicePixelRatio || 1);
+            width = stage.clientWidth;
+            height = stage.clientHeight;
+            const fontSize = width < 600 ? 12 : width < 1100 ? 15 : 17;
+
+            for (const [element, context] of [[canvas, ctx], [backdrop, backdropCtx]]) {
+                element.width = Math.round(width * pixelRatio);
+                element.height = Math.round(height * pixelRatio);
+                context.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
+                context.font = `${fontSize}px ${FONT}`;
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+            }
+
+            cellWidth = ctx.measureText('M').width;
+            cellHeight = Math.round(fontSize * 1.35);
+            cols = Math.floor(width / cellWidth);
+            rows = Math.floor(height / cellHeight);
+            offsetX = (width - cols * cellWidth) / 2;
+            offsetY = (height - rows * cellHeight) / 2;
+        }
+
+        function paintScenery() {
+            backdropCtx.fillStyle = BACKGROUND;
+            backdropCtx.fillRect(0, 0, width, height);
+            scenery.forEach((item, index) => {
+                if (item) {
+                    drawCell(backdropCtx, index % cols, Math.floor(index / cols), item.char, item.color);
+                }
+            });
+        }
+
+        function revealTracksUntil(limit) {
+            while (revealIndex < revealOrder.length && revealOrder[revealIndex].time <= limit) {
+                drawTrack(backdropCtx, revealOrder[revealIndex].index);
+                revealIndex++;
+            }
+        }
+
+        function buildMap() {
+            resizeCanvases();
+            connections = new Uint8Array(cols * rows);
+            moves = new Array(cols * rows);
+            scenery = new Array(cols * rows);
+            waterCells = [];
+
+            const revealTimes = layOutRoutes();
+            placeScenery();
+            paintScenery();
+
+            revealOrder = [];
+            connections.forEach((mask, index) => {
+                if (mask) {
+                    revealOrder.push({ index, time: revealTimes[index] });
+                }
+            });
+            revealOrder.sort((a, b) => a.time - b.time);
+            revealIndex = 0;
+
+            const lastReveal = revealOrder.length ? revealOrder[revealOrder.length - 1].time : 0;
+            layDuration = reduceMotion ? 0 : lastReveal + 0.7;
+            time = 0;
+            phase = 'laying';
+            train = null;
+            smoke = [];
+            waitTime = 0;
+            lastRouteKey = '';
+            lastStartRow = -1;
+            if (reduceMotion) {
+                revealTracksUntil(Infinity);
+            }
+        }
+
+        function findPathFrom(startRow) {
+            const seen = new Set();
+            const stack = [{ x: 0, y: startRow, in: W, out: 0, exits: null, tried: 0 }];
+
+            while (stack.length > 0) {
+                const top = stack[stack.length - 1];
+                const index = cellIndex(top.x, top.y);
+
+                if (!top.exits) {
+                    const state = index * 16 + top.in;
+                    if (seen.has(state)) {
+                        stack.pop();
+                        continue;
+                    }
+                    seen.add(state);
+                    top.exits = shuffle(exitsFrom(index, top.in));
+                }
+
+                if (top.tried >= top.exits.length) {
+                    stack.pop();
+                    continue;
+                }
+
+                top.out = top.exits[top.tried];
+                top.tried++;
+
+                if (top.x === cols - 1 && top.out === E) {
+                    return stack.map(step => ({ x: step.x, y: step.y, in: step.in, out: step.out }));
+                }
+
+                const nextX = top.x + STEP_X[top.out];
+                const nextY = top.y + STEP_Y[top.out];
+                if (isInside(nextX, nextY)) {
+                    stack.push({ x: nextX, y: nextY, in: OPPOSITE[top.out], out: 0, exits: null, tried: 0 });
+                }
+            }
+            return null;
+        }
+
+        function findRoute() {
+            const startRows = [];
+            for (let y = 0; y < rows; y++) {
+                if (exitsFrom(cellIndex(0, y), W).length > 0) {
+                    startRows.push(y);
+                }
+            }
+            shuffle(startRows);
+            startRows.sort((a, b) => (a === lastStartRow) - (b === lastStartRow));
+
+            for (const row of startRows) {
+                const path = findPathFrom(row);
+                if (path) {
+                    return path;
+                }
+            }
+            return null;
+        }
+
+        function routeKey(path) {
+            return path.map(step => cellIndex(step.x, step.y)).join(',');
+        }
+
+        function countSwitches(path) {
+            return path.filter(step => exitsFrom(cellIndex(step.x, step.y), step.in).length > 1).length;
+        }
+
+        function launchTrain() {
+            let path = null;
+            for (let attempt = 0; attempt < 12; attempt++) {
+                const candidate = findRoute();
+                if (!candidate) {
+                    break;
+                }
+                path = candidate;
+                if (routeKey(candidate) !== lastRouteKey) {
+                    break;
+                }
+            }
+            if (!path) {
+                waitTime = 1;
+                return;
+            }
+
+            lastRouteKey = routeKey(path);
+            lastStartRow = path[0].y;
+            trainCount++;
+            const cars = 2 + randomInt(4);
+            train = {
+                path,
+                head: -1,
+                cars,
+                length: ENGINE_LENGTH + cars * CAR_LENGTH,
+                color: TRAIN_COLORS[(trainCount - 1) % TRAIN_COLORS.length],
+                switches: countSwitches(path)
+            };
+        }
+
+        function trainPiece(position, step) {
+            const direction = step.out;
+            const isTurning = !isStraight(step.in | step.out);
+            const isHorizontal = direction === E || direction === W;
+
+            if (position === 0) {
+                return { char: HEAD_CHAR[direction], color: HEAD_COLOR };
+            }
+            if (position < ENGINE_LENGTH) {
+                return { char: '#', color: ENGINE_COLOR };
+            }
+
+            const slot = (position - ENGINE_LENGTH) % CAR_LENGTH;
+            if (slot === 0) {
+                const coupler = isTurning ? '+' : isHorizontal ? '=' : ':';
+                return { char: coupler, color: COUPLER_COLOR };
+            }
+            if (isTurning || !isHorizontal) {
+                return { char: 'O', color: train.color };
+            }
+            const isFrontOfCar = slot === 1;
+            const char = (direction === E) === isFrontOfCar ? ']' : '[';
+            return { char, color: train.color };
+        }
+
+        function updateTrain(dt) {
+            train.head += dt * BASE_SPEED * speed;
+            const headIndex = Math.floor(train.head);
+            const tailIndex = headIndex - (train.length - 1);
+
+            if (tailIndex >= train.path.length) {
+                train = null;
+                waitTime = 1.3;
+                return;
+            }
+
+            const engineIndex = headIndex - 1;
+            if (engineIndex < 0 || engineIndex >= train.path.length) {
+                return;
+            }
+            puffTimer -= dt;
+            if (puffTimer <= 0) {
+                puffTimer = 0.12 / Math.sqrt(speed);
+                const engine = train.path[engineIndex];
+                smoke.push({
+                    x: engine.x,
+                    y: engine.y - 0.6,
+                    vx: (Math.random() - 0.5) * 1.6,
+                    vy: -(1.1 + Math.random() * 1.4),
+                    age: 0,
+                    life: 1.2 + Math.random()
+                });
+            }
+        }
+
+        function updateSmoke(dt) {
+            for (const puff of smoke) {
+                puff.age += dt;
+                puff.x += puff.vx * dt;
+                puff.y += puff.vy * dt;
+                puff.vy *= 0.985;
+            }
+            smoke = smoke.filter(puff => puff.age < puff.life);
+        }
+
+        function shimmerWater() {
+            if (waterCells.length === 0 || Math.random() < 0.5) {
+                return;
+            }
+            const index = pick(waterCells);
+            const cell = scenery[index];
+            cell.char = Math.random() < 0.7 ? '~' : '-';
+            drawCell(backdropCtx, index % cols, Math.floor(index / cols), cell.char, cell.color);
+        }
+
+        function update(dt) {
+            time += dt;
+            if (phase === 'laying') {
+                revealTracksUntil(time);
+                if (time >= layDuration) {
+                    revealTracksUntil(Infinity);
+                    phase = 'running';
+                    waitTime = 0.5;
+                }
+            } else if (train) {
+                updateTrain(dt);
+            } else {
+                waitTime -= dt;
+                if (waitTime <= 0) {
+                    launchTrain();
+                }
+            }
+            updateSmoke(dt);
+            shimmerWater();
+            shimmerWater();
+        }
+
+        function drawLayingSparks() {
+            for (let i = revealIndex - 1; i >= 0 && revealOrder[i].time > time - 0.3; i--) {
+                drawTrack(ctx, revealOrder[i].index, SPARK_COLOR);
+            }
+        }
+
+        function drawTrain() {
+            const headIndex = Math.floor(train.head);
+            const path = train.path;
+
+            for (let i = Math.max(0, headIndex + 1); i < path.length; i++) {
+                drawTrack(ctx, cellIndex(path[i].x, path[i].y), train.color, 0.6);
+            }
+
+            for (let position = 0; position < train.length; position++) {
+                const i = headIndex - position;
+                if (i < 0 || i >= path.length) {
+                    continue;
+                }
+                const piece = trainPiece(position, path[i]);
+                drawCell(ctx, path[i].x, path[i].y, piece.char, piece.color);
+            }
+        }
+
+        function drawSmoke() {
+            for (const puff of smoke) {
+                const x = Math.round(puff.x);
+                const y = Math.round(puff.y);
+                if (!isInside(x, y) || connections[cellIndex(x, y)]) {
+                    continue;
+                }
+                const progress = puff.age / puff.life;
+                const char = SMOKE_CHARS[Math.min(SMOKE_CHARS.length - 1, Math.floor(progress * SMOKE_CHARS.length))];
+                drawCell(ctx, x, y, char, SMOKE_COLOR, 0.95 * (1 - progress));
+            }
+        }
+
+        function describeStatus() {
+            const speedText = `${speed.toFixed(1)}x speed${paused ? ' | paused' : ''}`;
+            if (phase === 'laying') {
+                const percent = Math.round(100 * revealIndex / Math.max(1, revealOrder.length));
+                return `Laying track... <b>${percent}%</b>`;
+            }
+            if (!train) {
+                return `Next train coming... | ${speedText}`;
+            }
+            const number = String(trainCount).padStart(2, '0');
+            const switchWord = train.switches === 1 ? 'switch' : 'switches';
+            return [
+                `Train <b>${number}</b>`,
+                `${train.cars} cars`,
+                `route of <b>${train.path.length}</b> rails`,
+                `${train.switches} ${switchWord}`,
+                speedText
+            ].join(' | ');
+        }
+
+        function updateStatus() {
+            const html = describeStatus();
+            if (html !== statusHtml) {
+                statusLine.innerHTML = html;
+                statusHtml = html;
+            }
+        }
+
+        function render() {
+            ctx.clearRect(0, 0, width, height);
+            ctx.drawImage(backdrop, 0, 0, width, height);
+            if (phase === 'laying') {
+                drawLayingSparks();
+            }
+            if (train) {
+                drawTrain();
+            }
+            drawSmoke();
+            updateStatus();
+        }
+
+        let lastFrame = performance.now();
+
+        function frame(now) {
+            const dt = Math.min(0.05, (now - lastFrame) / 1000);
+            lastFrame = now;
+            if (!paused) {
+                update(dt);
+            }
+            render();
+            requestAnimationFrame(frame);
+        }
+
+        function updateClock() {
+            const now = new Date();
+            const parts = [now.getHours(), now.getMinutes(), now.getSeconds()];
+            clock.textContent = parts.map(part => String(part).padStart(2, '0')).join(':');
+        }
+
+        function setSpeed(value) {
+            speed = Math.max(0.25, Math.min(4, Math.round(value * 4) / 4));
+        }
+
+        function togglePause() {
+            paused = !paused;
+            pauseButton.textContent = paused ? 'Play' : 'Pause';
+        }
+
+        document.getElementById('slower').addEventListener('click', () => setSpeed(speed / 1.5));
+        document.getElementById('faster').addEventListener('click', () => setSpeed(speed * 1.5));
+        document.getElementById('new-map').addEventListener('click', buildMap);
+        pauseButton.addEventListener('click', togglePause);
+
+        window.addEventListener('keydown', event => {
+            const onButton = event.target.tagName === 'BUTTON';
+            if (onButton && (event.key === ' ' || event.key === 'Enter')) {
+                return;
+            }
+            if (event.key === ' ') {
+                event.preventDefault();
+                togglePause();
+            } else if (event.key === '+' || event.key === '=') {
+                setSpeed(speed * 1.5);
+            } else if (event.key === '-' || event.key === '_') {
+                setSpeed(speed / 1.5);
+            } else if (event.key === 'r' || event.key === 'R') {
+                buildMap();
+            }
+        });
+
+        let resizeTimer = null;
+        const resizeObserver = new ResizeObserver(() => {
+            clearTimeout(resizeTimer);
+            resizeTimer = setTimeout(buildMap, 200);
+        });
+        resizeObserver.observe(stage);
+
+        buildMap();
+        updateClock();
+        setInterval(updateClock, 1000);
+        requestAnimationFrame(frame);
+    }
+    </script>
+</body>
+</html>
