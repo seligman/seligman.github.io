@@ -15,13 +15,13 @@ Podcast Search Pages:
 * [The Common Descent](https://seligman.github.io/podcasts/common_descent/common_descent.html), last updated 2026-12-06 02:58:32 with 395 items
 * [Cortex](https://seligman.github.io/podcasts/cortex_pod/cortex_pod.html), last updated 2026-12-18 12:39:33 with 186 items
 * [Dear Hank and John](https://seligman.github.io/podcasts/hank_and_john/hank_and_john.html), last updated 2026-12-17 00:29:12 with 473 items
-* [Houston We Have a Podcast](https://seligman.github.io/podcasts/houston_we_have_a_podcast/houston_we_have_a_podcast.html), last updated 2026-12-11 20:13:56 with 452 items
+* [Houston We Have a Podcast](https://seligman.github.io/podcasts/houston_we_have_a_podcast/houston_we_have_a_podcast.html), last updated 2026-12-18 15:03:58 with 453 items
 * [Hyperfixed](https://seligman.github.io/podcasts/hyperfixed/hyperfixed.html), last updated 2026-12-17 12:40:46 with 108 items
 * [IMMUNE](https://seligman.github.io/podcasts/immune/immune.html), last updated 2026-12-08 07:25:52 with 151 items
 * [Infectious Disease](https://seligman.github.io/podcasts/infectious_disease/infectious_disease.html), last updated 2026-12-11 20:13:17 with 121 items
-* [The Joe Rogan Experience](https://seligman.github.io/podcasts/jre/jre.html), last updated 2026-12-17 19:14:48 with 2,801 items
+* [The Joe Rogan Experience](https://seligman.github.io/podcasts/jre/jre.html), last updated 2026-12-18 18:26:12 with 2,802 items
 * [Matters Microbial](https://seligman.github.io/podcasts/matters_microbial/matters_microbial.html), last updated 2026-12-17 02:33:46 with 145 items
-* [MicrobeTV](https://seligman.github.io/podcasts/microbetv/microbetv.html), last updated 2026-12-17 12:40:19 with 2,718 items
+* [MicrobeTV](https://seligman.github.io/podcasts/microbetv/microbetv.html), last updated 2026-12-19 12:37:29 with 2,721 items
 * [Mindscape](https://seligman.github.io/podcasts/mindscape/mindscape.html), last updated 2026-12-14 15:25:56 with 457 items
 * [Mission Log](https://seligman.github.io/podcasts/mission_log/mission_log.html), last updated 2026-12-13 12:42:29 with 1,054 items
 * [Mission Log Prodigy](https://seligman.github.io/podcasts/ml_prodigy/ml_prodigy.html), last updated 2026-12-01 12:55:45 with 57 items
@@ -32,14 +32,14 @@ Podcast Search Pages:
 * [Reply All](https://seligman.github.io/podcasts/reply_all/reply_all.html), last updated 2026-12-02 12:36:12 with 215 items
 * [The Scathing Atheist](https://seligman.github.io/podcasts/scathing/scathing.html), last updated 2026-12-17 07:36:24 with 721 items
 * [Skeptics with a K](https://seligman.github.io/podcasts/swak/swak.html), last updated 2026-12-17 12:40:08 with 506 items
-* [The Skeptics' Guide to the Universe](https://seligman.github.io/podcasts/sgu/sgu.html), last updated 2026-12-18 12:40:32 with 1,610 items
+* [The Skeptics' Guide to the Universe](https://seligman.github.io/podcasts/sgu/sgu.html), last updated 2026-12-19 12:38:14 with 1,611 items
 * [Star Trek Subtitles](https://seligman.github.io/star_trek_subtitles/star_trek_subtitles.html), last updated 2026-09-09 13:51:59 with 958 items
-* [Stuff You Should Know](https://seligman.github.io/podcasts/stuff_know/stuff_know.html), last updated 2026-12-17 12:40:11 with 2,945 items
+* [Stuff You Should Know](https://seligman.github.io/podcasts/stuff_know/stuff_know.html), last updated 2026-12-19 12:37:21 with 2,956 items
 * [TWiEVO](https://seligman.github.io/podcasts/twievo/twievo.html), last updated 2026-12-07 18:30:21 with 104 items
-* [TWiM](https://seligman.github.io/podcasts/twim/twim.html), last updated 2026-12-06 02:51:10 with 370 items
+* [TWiM](https://seligman.github.io/podcasts/twim/twim.html), last updated 2026-12-19 02:37:25 with 371 items
 * [TWiN](https://seligman.github.io/podcasts/twin/twin.html), last updated 2026-12-03 12:47:16 with 76 items
-* [TWiP](https://seligman.github.io/podcasts/twip/twip.html), last updated 2026-12-08 12:47:46 with 293 items
-* [TWiV](https://seligman.github.io/podcasts/twiv/twiv.html), last updated 2026-12-13 06:30:38 with 1,429 items
+* [TWiP](https://seligman.github.io/podcasts/twip/twip.html), last updated 2026-12-18 23:02:10 with 294 items
+* [TWiV](https://seligman.github.io/podcasts/twiv/twiv.html), last updated 2026-12-19 05:39:12 with 1,430 items
 * [Time Enough](https://seligman.github.io/podcasts/time_enough/time_enough.html), last updated 2026-12-14 12:48:45 with 222 items
 * [Treksploration](https://seligman.github.io/podcasts/treksploration/treksploration.html), last updated 2026-11-26 13:22:27 with 131 items
 * [Urban Agriculture](https://seligman.github.io/podcasts/urban_agriculture/urban_agriculture.html), last updated 2026-12-06 12:35:38 with 29 items
